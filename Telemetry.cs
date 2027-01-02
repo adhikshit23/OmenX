@@ -2,6 +2,7 @@
 using System.Runtime.InteropServices;
 
 internal sealed class Reading {
+    public long Stamp=DateTime.Now.Ticks;
     public int CpuC=-1;
     public Preset PowerMode;
     public bool RtxSleeping;
@@ -38,12 +39,12 @@ internal sealed class Telemetry : IDisposable {
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32),DllImport(Nv)] static extern int nvmlDeviceGetTemperature(IntPtr d,uint sensor,out uint c);
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32),DllImport(Nv)] static extern int nvmlDeviceGetMemoryInfo(IntPtr d,out Video v);
 
-    long priorIdle,priorTotal;
+    long priorIdle,priorTotal; int priorCpu=-1,priorTick;
     readonly BatteryGpu batteryGpu=new BatteryGpu();
     bool initialized;
     IntPtr device;
     const double GiB=1073741824.0;
-    public Reading Sample(bool needGpuTemperature=false,bool eco=false){
+    public Reading Sample(bool needGpuTemperature=false,bool eco=false,bool controlOnly=false,bool deferGraphics=false){
         var r=new Reading();
         Power p;
         if(GetSystemPowerStatus(out p)){
@@ -55,18 +56,33 @@ internal sealed class Telemetry : IDisposable {
             long total=k+u;
             if(priorTotal>0&&total>priorTotal)
                 r.Cpu=(int)Math.Min(100,Math.Max(0,Math.Round(100.0*(1.0-(idle-priorIdle)/(double)(total-priorTotal)))));
+            // Windows may return the same system tick on a rapid preset or visibility change.
+            // Only reuse a successful value for that identical tick, for at most 250 ms.
+            int now=Environment.TickCount;
+            if(r.Cpu>=0){priorTick=now;priorCpu=r.Cpu;}
+            else if(total==priorTotal&&idle==priorIdle&&unchecked((uint)(now-priorTick))<=250)r.Cpu=priorCpu;
             priorTotal=total;priorIdle=idle;
         }
+        // The controller needs CPU load and temperature, never utilization charts.
+        if(controlOnly){
+            batteryGpu.Dispose();
+            if(!needGpuTemperature){CloseNvidia();return r;}
+        }else{
         Memory mem=new Memory();
         mem.size=(uint)Marshal.SizeOf(typeof(Memory));
         if(GlobalMemoryStatusEx(ref mem)){
             r.Total=mem.total/GiB;r.Used=(mem.total-mem.free)/GiB;r.Ram=(int)mem.load;
         }
+        }
+        if(deferGraphics&&!needGpuTemperature){Dispose();return r;}
+        return Graphics(r,needGpuTemperature,eco,controlOnly);
+    }
+    public Reading Graphics(Reading r,bool needGpuTemperature=false,bool eco=false,bool controlOnly=false){
         r.RtxSleeping=eco&&RtxPower.Sleeping();
         r.UsesNvidia=!r.RtxSleeping&&(r.Ac||needGpuTemperature);
         if(!r.UsesNvidia){
             CloseNvidia();
-            r.Gpu=batteryGpu.Read();
+            if(!controlOnly)r.Gpu=batteryGpu.Read();
             return r;
         }
         batteryGpu.Dispose();
@@ -75,8 +91,8 @@ internal sealed class Telemetry : IDisposable {
             if(initialized && device==IntPtr.Zero) nvmlDeviceGetHandleByIndex_v2(0,out device);
             if(device!=IntPtr.Zero){
                 Usage rates; uint temp; Video video;
-                if(nvmlDeviceGetUtilizationRates(device,out rates)==0 && rates.gpu<=100)r.Gpu=(int)rates.gpu;
-                if(nvmlDeviceGetMemoryInfo(device,out video)==0){
+                if(!controlOnly&&nvmlDeviceGetUtilizationRates(device,out rates)==0 && rates.gpu<=100)r.Gpu=(int)rates.gpu;
+                if(!controlOnly&&nvmlDeviceGetMemoryInfo(device,out video)==0){
                     r.VRam=video.used/GiB;r.VTotal=video.total/GiB;
                 }
                 if(nvmlDeviceGetTemperature(device,0,out temp)==0 && temp>0 && temp<=115)r.GpuC=(int)temp;

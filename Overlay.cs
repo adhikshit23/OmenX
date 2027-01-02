@@ -97,7 +97,7 @@ internal sealed class GameOverlay : Window {
         Pinned=pinned;Interactive=controls;
         panel.Visibility=controls?Visibility.Visible:Visibility.Collapsed;
         if(controls||pinned){
-            if(!IsVisible)Show();
+            if(!IsVisible){Show();Motion.Enter((FrameworkElement)Content,10);}
             ApplyInput();UpdateLayout();Place();
         }else Hide();
         refresh();
@@ -151,12 +151,12 @@ internal sealed class Shortcuts : IDisposable {
     readonly Action<Mode> select;
     bool wantsKeys,registered;
     public readonly bool HasStats,HasPanel;
-    public Shortcuts(Window window,Action toggleStats,Action togglePanel,Action<Mode> choose){
+    public Shortcuts(Window window,Action toggleStats,Action togglePanel,Action<Mode> choose,bool localKeys=true){
         stats=toggleStats;controls=togglePanel;select=choose;
         source=HwndSource.FromHwnd(new WindowInteropHelper(window).Handle);source.AddHook(Receive);
         const uint modifiers=0x4000|2|4; // no repeat, Control + Shift
-        HasStats=RegisterHotKey(source.Handle,4101,modifiers,'O');
-        HasPanel=RegisterHotKey(source.Handle,4102,modifiers,'K');
+        HasStats=!localKeys||RegisterHotKey(source.Handle,4101,modifiers,'O');
+        HasPanel=!localKeys||RegisterHotKey(source.Handle,4102,modifiers,'K');
     }
     public bool Modes(bool on){
         if(wantsKeys==on || source.IsDisposed)return registered;

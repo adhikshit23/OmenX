@@ -60,6 +60,46 @@ class Tests {
         Console.WriteLine("Helper protocol, watchdog and recovery checks passed");
     }
     static void Check(bool pass,string name){if(!pass)throw new Exception(name);}
+    static void TrayTests(){
+        var fans=new Fake();
+        Reading latest=null;
+        using(var eventReady=new AutoResetEvent(false))
+        using(var c=new Cooling(r=>{latest=r;eventReady.Set();},fans)){
+            c.Hidden=true;c.Custom=42;c.Interval=1;c.Start();
+            Check(SpinWait.SpinUntil(()=>c.Sleeping,3000),"worker must sleep when the display is gone");
+            int initial=c.Samples;
+            Thread.Sleep(1250);
+            Check(c.Samples==initial&&fans.resets==0,"no background polling without an override");
+            c.Hidden=false;c.Choose(Preset.Performance);
+            Check(eventReady.WaitOne(6000)&&latest.PowerMode==Preset.Performance,"Performance before hide");
+            c.Select(Mode.Custom);
+            Check(eventReady.WaitOne(6000)&&latest.Profile==Mode.Custom,"Custom before hide");
+            c.Hidden=true;c.Refresh();
+            Check(eventReady.WaitOne(6000)&&latest.Enabled&&!latest.Failed,"active control in tray");
+            Check(latest.Ram<0&&latest.Gpu<0&&latest.VRam<0&&latest.GpuC>0&&latest.CpuC>0,"only control readings in tray");
+            int count=c.Samples;
+            Check(eventReady.WaitOne(4500)&&c.Samples>count,"thermal worker must still wake");
+            Check(fans.resets==0&&fans.power==Preset.Performance&&latest.Profile==Mode.Custom&&
+                latest.Target>=42&&c.Custom==42&&c.Interval==1,"preserve settings while hidden");
+            c.Hidden=false;c.Refresh();
+            Check(eventReady.WaitOne(4000)&&latest.Ram>=0&&latest.PowerMode==Preset.Performance&&
+                latest.Profile==Mode.Custom&&latest.Target>=42&&fans.resets==0,"restore without resetting");
+            using(var data=new MemoryStream()){
+                Packet.Write(new BinaryWriter(data),latest);data.Position=0;
+                var copy=Packet.Read(new BinaryReader(data));
+                Check(copy.Stamp==latest.Stamp&&copy.Profile==latest.Profile&&copy.PowerMode==latest.PowerMode&&
+                    copy.Target==latest.Target&&copy.Cpu==latest.Cpu,"wire format");
+                Check(Dashboard.Csv(copy).Split(',').Length==13,"CSV column count");
+            }
+            c.Hidden=true;c.Suspend();
+            Check(eventReady.WaitOne(4000)&&latest.PowerMode==Preset.Standard&&fans.resets==1,"suspend restores overrides");
+            Check(SpinWait.SpinUntil(()=>c.Sleeping,2000),"back to standby");
+            c.Select(Mode.Max);Check(eventReady.WaitOne(3000)&&fans.level==60,"Max from tray");
+        }
+        Check(fans.resets==2&&fans.power==Preset.Standard,"restore on exit from tray");
+        Console.WriteLine("Tray tests passed: dormant idle worker, Performance + Custom across hide/restore, active monitoring, Max, exit and CSV.");
+    }
+
     static void PowerTests(){
         var fan=new Fake();
         using(var c=new Cooling(delegate{},fan)){
@@ -107,7 +147,9 @@ class Tests {
         if(args.Length>0&&args[0]=="--fan-helper"){FanBridge.Run(args);return 0;}
         bool live=args.Length==1&&args[0]=="--check-connection";
         try{
+            Preferences.Test=true;
             BridgeTests();
+            TrayTests();
             BatteryTests();
             PowerTests();
             var table=File.ReadAllText(@"diagnostics\fan-table.hex").Trim().Split('-').Select(h=>Convert.ToByte(h,16)).ToArray();
@@ -155,10 +197,10 @@ class Tests {
             var tmr=new DispatcherTimer{Interval=TimeSpan.FromSeconds(5)};
             tmr.Tick+=delegate{
                 tmr.Stop();
-                var root=(FrameworkElement)window.Content;
+                var root=(FrameworkElement)((Viewbox)window.Content).Child;
                 SaveView(root,"preview");
                 Console.WriteLine("Layout {0} x {1}",root.ActualWidth,root.ActualHeight);
-                Click(root,"More");SaveView(root,"more");
+                Motion.Reduced=true;Click(root,"More");SaveView(root,"more");
                 Click(root,"Pin");Check(window.Topmost,"pin");Click(root,"Pin");
                 Click(root,"Rate");Check(((Button)root.FindName("Rate")).Content.ToString().Contains("5 s"),"rate");
                 Click(root,"Stats");
@@ -178,6 +220,21 @@ class Tests {
                 SaveView((FrameworkElement)hud.Content,"panel");
                 // Exercise the dashboard and quick panel without requesting a firmware write.
                 var render=typeof(Dashboard).GetMethod("ShowReading",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance);
+                Motion.Reduced=true;
+                example.Battery=86;example.HpC=49;example.UsesNvidia=true;example.VTotal=8;example.VRam=5.4;example.Total=15.7;example.Used=8.8;
+                for(int n=0;n<40;n++){
+                    example=new Reading{Enabled=true,Admin=true,Ac=true,PowerMode=Preset.Performance,Profile=Mode.Custom,
+                        CpuC=73,GpuC=67,Left=4200,Right=4500,Target=42,Battery=86,HpC=49,UsesNvidia=true,
+                        VTotal=8,VRam=5.4,Total=15.7,Used=8.8,Stamp=DateTime.Now.AddSeconds(n*2+1).Ticks};
+                    example.Cpu=35+(int)(12*Math.Sin(n*.5)+7*Math.Sin(n*1.6));
+                    example.Gpu=68+(int)(12*Math.Sin(n*.32)+5*Math.Sin(n*1.6));
+                    example.Ram=53+(int)(3*Math.Cos(n*.42)+n*.16);
+                    render.Invoke(window,new object[]{example});
+                }
+                ((TextBlock)root.FindName("QuickText")).Text="Quick controls";
+                ((TextBlock)root.FindName("StatsText")).Text="Show stats";
+                SaveView(root,"overview");
+                Click(root,"History");SaveView(root,"history");Click(root,"Done");
                 var onBattery=new Reading{Ac=false,Enabled=true,Admin=true,Battery=75,Cpu=5,Gpu=2,Ram=60,HpC=45,Left=0,Right=0};
                 render.Invoke(window,new object[]{onBattery});
                 var overlayModes=((Border)hud.Content).Child as StackPanel;

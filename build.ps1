@@ -1,6 +1,7 @@
-﻿param([switch]$Test)
+param([switch]$Test)
 $ErrorActionPreference='Stop'
-Set-Location -LiteralPath $PSScriptRoot
+Push-Location -LiteralPath $PSScriptRoot
+try {
 $fx=Join-Path $env:windir 'Microsoft.NET\Framework64\v4.0.30319'
 Add-Type -AssemblyName System.Drawing
 $bitmap=[Drawing.Bitmap]::new(64,64)
@@ -19,8 +20,9 @@ $icon.Dispose()
 $draw.Dispose()
 $bitmap.Dispose()
 $mint.Dispose()
-$src=@('App.cs','Firmware.cs','Controls.cs','Telemetry.cs','Cooling.cs','Visuals.cs','BatteryGpu.cs','Overlay.cs','FanBridge.cs','CoreSensor.cs','PowerProfiles.cs','NvidiaPower.cs')
-$options=@('/target:winexe','/out:OmenX.exe')
+$src=@('App.cs','Resident.cs','Session.cs','Studio.cs','Firmware.cs','Controls.cs','Telemetry.cs','Cooling.cs','Visuals.cs','BatteryGpu.cs','Overlay.cs','FanBridge.cs','CoreSensor.cs','PowerProfiles.cs','NvidiaPower.cs')
+if(!$Test){New-Item -ItemType Directory -Force dist | Out-Null}
+$options=@('/target:winexe','/out:dist\OmenX.exe')
 if($Test){
     $options=@('/target:exe','/main:Tests','/out:diagnostics\RunTests.exe')
     $src+='diagnostics\Tests.cs'
@@ -31,3 +33,4 @@ if ($Test) {
     & '.\diagnostics\RunTests.exe'
     if ($LASTEXITCODE -ne 0) {throw 'Tests failed'}
 }
+} finally { Pop-Location }

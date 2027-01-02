@@ -63,6 +63,9 @@ internal sealed class Cooling : IDisposable {
     readonly bool admin;
     volatile bool closing;
     public volatile bool Hidden;
+    internal volatile bool Sleeping;
+    internal int Samples;
+    internal bool Active {get{return owned;}}
     public volatile int Interval=2;
     public volatile int Custom=35;
     int request=-1;
@@ -75,7 +78,7 @@ internal sealed class Cooling : IDisposable {
     Mode active;
     int last=-1;
     long writeAt,changeAt,lowAt=-1;
-    bool owned;
+    volatile bool owned;
     string problem;
     readonly Stopwatch clock=Stopwatch.StartNew();
     public Cooling(Action<Reading> report,IFans device=null){
@@ -175,8 +178,9 @@ internal sealed class Cooling : IDisposable {
         using(var monitor=new Telemetry()){
             try{
                 if(admin)try{hp=Firmware.OpenChecked();}catch(Exception e){problem=e.Message;}
-                monitor.Sample();
-                wake.WaitOne(350);
+                // Prime CPU deltas without waking a discrete GPU on a tray-only launch.
+                monitor.Sample(false,false,true);
+                if(!Hidden)wake.WaitOne(350);
                 while(!closing){
                     bool attached=false;
                     lock(gate){
@@ -184,14 +188,16 @@ internal sealed class Cooling : IDisposable {
                     }
                     int power=Interlocked.Exchange(ref powerRequest,-1);
                     int select=Interlocked.Exchange(ref request,-1);
-                    if(Hidden&&!owned&&select<0&&!attached&&power<0){
-                        monitor.Dispose();wake.WaitOne();continue;
+                    if(Hidden&&!owned&&select==-1&&!attached&&power<0){
+                        monitor.Dispose();Sleeping=true;wake.WaitOne();Sleeping=false;continue;
                     }
                     // Use the requested profile on the very first sample after a click.
                     // Otherwise battery monitoring supplies no GPU temperature.
                     Preset intended=select==-2?Preset.Standard:power>=0?(Preset)power:preset;
                     Mode next=select>=0?(Mode)select:preset==Preset.Eco&&intended!=preset?beforeEco:active;
-                    Reading r=monitor.Sample(hp!=null&&(intended!=Preset.Standard||NeedsGpu(next)),intended==Preset.Eco);
+                    bool background=Hidden;
+                    Reading r=monitor.Sample(hp!=null&&(intended!=Preset.Standard||NeedsGpu(next)),intended==Preset.Eco,background,true);
+                    Interlocked.Increment(ref Samples);
                     if(closing)break;
                     r.Admin=admin||hp!=null;
                     if(hp!=null){
@@ -206,6 +212,7 @@ internal sealed class Cooling : IDisposable {
                     r.Profile=active;r.PowerMode=preset;
                     r.Failed=problem!=null;r.Message=problem;
                     publish(r);
+                    if(Hidden&&!owned)continue;
                     int delay=owned?2000:(r.Ac?Interval:Math.Max(Interval,5))*1000;
                     wake.WaitOne(delay);
                 }
@@ -226,6 +233,6 @@ internal sealed class Cooling : IDisposable {
             closing=true;wake.Set();
             if(pending!=null){pending.Dispose();pending=null;}
         }
-        if(worker.ThreadState==System.Threading.ThreadState.Unstarted||worker.Join(5000))wake.Dispose();
+        if((worker.ThreadState&System.Threading.ThreadState.Unstarted)!=0||worker.Join(5000))wake.Dispose();
     }
 }
