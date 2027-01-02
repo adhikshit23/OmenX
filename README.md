@@ -1,8 +1,8 @@
-# OmenX
+# OmenX 2.0
 
-Control cooling and power from a Windows dashboard, a game overlay or the system tray. This desktop edition is built separately from the [original OmenX](https://github.com/adhikshit23/OmenX).
+Control cooling and power from a Windows dashboard, a game overlay or the system tray. Hiding the dashboard keeps your current settings active. The [previous version](https://github.com/adhikshit23/OmenX/tree/pre-v2) is available separately.
 
-[Open the portable build](dist/OmenX.exe) · [Tray controls](#tray-controls) · [Power modes](#power-modes) · [Fan controls](#fan-controls) · [Shortcuts](#in-game-overlay) · [Build](#development)
+[Download OmenX.exe for Windows x64](https://github.com/adhikshit23/OmenX/raw/refs/tags/v2.0.0/dist/OmenX.exe) · [Tray controls](#tray-controls) · [Power modes](#power-modes) · [Fan controls](#fan-controls) · [Shortcuts](#in-game-overlay) · [Build](#development)
 
 ![OmenX dashboard with simulated temperature, power, usage and fan readings](docs/overview.png)
 
@@ -10,8 +10,16 @@ Control cooling and power from a Windows dashboard, a game overlay or the system
 
 ## Get started
 
+Verify the downloaded file with PowerShell.
+
+```powershell
+Get-FileHash .\OmenX.exe -Algorithm SHA256
+```
+
+The SHA-256 for version 2.0.0 is `15260BA52E5C1C09B29C958135F7C98D3D762A49C0FA500FC30131854C5CFDDB`.
+
 1. Exit the original OmenX. Both editions use the same single-instance lock. Launching another copy brings the running edition forward.
-2. Open **dist/OmenX.exe**. The unsigned x64 app starts in monitoring mode when run normally. The original hardware checks require the HP OMEN 16-wf1096TX with board 8C78 and SKU A0EH4PA#ACJ. The helper also checks BIOS F.20 and the fan table.
+2. Open **OmenX.exe**. If you downloaded the full project, find it in the **dist** folder. The unsigned x64 app starts in monitoring mode when run normally. The original hardware checks require the HP OMEN 16-wf1096TX with board 8C78 and SKU A0EH4PA#ACJ. The helper also checks BIOS F.20 and the fan table.
 3. **Enable controls** requests administrator approval for the existing HP helper. Cancel to keep monitoring only. Control changes are explicit. The app does not reapply an override on startup.
 4. Select a power mode and a fan setting. A custom value is a minimum. Choose **Custom** to use it. Temperatures and load can raise the actual target.
 5. Use **Hide to tray** or close the dashboard. Click the icon to reopen. To stop the controller, right-click its icon and choose **Restore settings and exit**.
